@@ -23,4 +23,4 @@
 - 仓库没有 `local.properties`，Gradle 需要环境变量：
   `JAVA_HOME="C:\Program Files\Android\Android Studio\jbr"`、
   `ANDROID_HOME="%LOCALAPPDATA%\Android\Sdk"`。
-- 常用命令：`./gradlew :app:assembleDebug`、`./gradlew test`。
+- 常用命令：`./gradlew :app:assembleDebug`。

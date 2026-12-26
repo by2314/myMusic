@@ -123,10 +123,6 @@ class StemTrack private constructor(
             StemTrack(mediaId, rate, pcm, channel, file, channels)
         }.getOrNull()
 
-        /** 测试和内存里现成的人声轨。 */
-        fun ofSamples(mediaId: String, sampleRate: Int, pcm: ShortArray, channels: Int = 1): StemTrack =
-            StemTrack(mediaId, sampleRate, ShortBuffer.wrap(pcm), null, channels = channels)
-
         /** 单声道照旧写版本 1（老缓存、老代码都认）；立体声写版本 2 带声道数。 */
         fun writeHeader(raf: RandomAccessFile, sampleRate: Int, frames: Int, channels: Int = 1) {
             val header = java.nio.ByteBuffer.allocate(HEADER_BYTES).order(ByteOrder.LITTLE_ENDIAN)

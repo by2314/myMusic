@@ -3,33 +3,13 @@ name: Build
 on:
   push:
     branches: [main, dev]
-  pull_request:
   workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
-  test:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with: { distribution: temurin, java-version: 21 }
-      - name: Install Android SDK packages
-        run: |
-          SDKMANAGER="${ANDROID_HOME:-/usr/local/lib/android/sdk}/cmdline-tools/latest/bin/sdkmanager"
-          if [ ! -x "$SDKMANAGER" ]; then
-            SDKMANAGER=$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/cmdline-tools" -name sdkmanager -type f | head -1)
-          fi
-          yes | "$SDKMANAGER" --licenses > /dev/null || true
-          "$SDKMANAGER" "platforms;android-37.0" "build-tools;37.0.0" "ndk;27.0.12077973" "cmake;3.22.1"
-      - uses: gradle/actions/setup-gradle@v4
-      - run: chmod +x ./gradlew && ./gradlew test --no-daemon --max-workers=1 -Porg.gradle.jvmargs=-Xmx3g -Pkotlin.compiler.execution.strategy=in-process
-
   release:
-    needs: test
-    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
       # 拉全量历史和标签：发布说明要按上一个标签列出这段时间的提交

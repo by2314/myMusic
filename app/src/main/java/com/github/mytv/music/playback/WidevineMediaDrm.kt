@@ -57,10 +57,6 @@ internal class WidevineMediaDrm(
         delegate = l3 ?: create(l3 = false)
     }
 
-    /** 现在用的是不是退过的 L3（测试和日志用）。 */
-    val isForcedL3: Boolean
-        @Synchronized get() = forcedL3
-
     private fun create(l3: Boolean): ExoMediaDrm {
         val drm = newDrm(uuid)
         try {

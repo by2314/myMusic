@@ -214,7 +214,3 @@ class LocalMatchIndex(candidates: List<LocalCandidate>) {
         return (sameFile.ifEmpty { pool }).first().song
     }
 }
-
-/** [LocalMatchIndex.pick] 的纯函数入口，测试用。 */
-internal fun pickLocal(candidates: List<LocalCandidate>, title: String, artist: String, durationSec: Int, fileName: String): Song? =
-    LocalMatchIndex(candidates).pick(title, artist, durationSec, fileName)

@@ -269,10 +269,6 @@ internal class AmllPixiRenderer(private val bulgeFlip: Boolean) {
     val empty: Boolean
         get() = groups.isEmpty()
 
-    /** 当前这组（测试用）。 */
-    internal val current: AmllPixiGroup?
-        get() = groups.lastOrNull()
-
     /** 推进 [deltaMs]；[flowing] 时当前这组继续转、继续走（播放中、没有减少动画）。 */
     fun advance(deltaMs: Double, flowing: Boolean) {
         val delta = deltaMs * 60 / 1000

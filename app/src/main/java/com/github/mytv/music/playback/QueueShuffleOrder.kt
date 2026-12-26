@@ -81,9 +81,6 @@ class QueueShuffleOrder private constructor(
 
     override fun cloneAndClear(): ShuffleOrder = QueueShuffleOrder(IntArray(0), random)
 
-    /** 按随机顺序排好的队列下标，测试用。 */
-    internal fun toList(): List<Int> = shuffled.toList()
-
     /** 当前的随机顺序；换主播放器时原样带过去，过渡后“下一首”不要变成另一个顺序。 */
     internal fun order(): IntArray = shuffled.copyOf()
 

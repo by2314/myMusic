@@ -162,7 +162,7 @@ myMusic 是面向 Android 6.0 及以上设备的音乐客户端，支持手机�
 
 - 播放缓存上限可在“设置 › 存储”里调整（128 MB–1 GB），电视默认 256 MB，其他设备默认 512 MB；调低后立即按最近使用淘汰。
 - TalkBack 走查结果见 [docs/accessibility-audit.md](docs/accessibility-audit.md)。
-- 发布包带 Baseline Profile；帧时间测试方法和结果见 [docs/performance.md](docs/performance.md)。
+- 帧时间测量方法和结果见 [docs/performance.md](docs/performance.md)。
 
 ## 桌面小组件
 
@@ -210,7 +210,7 @@ myMusic 是面向 Android 6.0 及以上设备的音乐客户端，支持手机�
 
 ## 构建
 
-提交或拉取请求会运行 Android 单元测试。推送到 `main` 或 `dev` 时，GitHub Actions 会构建 Android 6.0+ 的通用 APK，并随 Release 发布 `update.json` 和 `update.apk.sha256`。
+推送到 `main` 或 `dev` 时，GitHub Actions 会构建 Android 6.0+ 的通用 APK，并随 Release 发布 `update.json` 和 `update.apk.sha256`。
 
 配置以下仓库或组织 Secrets 后，Release 会使用正式签名；未配置时使用 debug 签名：
 

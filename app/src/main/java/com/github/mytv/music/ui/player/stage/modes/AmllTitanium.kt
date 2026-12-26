@@ -57,12 +57,9 @@ import com.github.mytv.music.ui.player.stage.StageRandom
 import com.github.mytv.music.ui.player.stage.stableHash
 import kotlin.math.abs
 import kotlin.math.cos
-import kotlin.math.exp
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.sin
-import kotlin.math.sqrt
 
 /** Titanium 的可调选项（TitaniumRendererOptions），默认值即上游的 defaultOptions。强度类取值 0..1。 */
 internal data class AmllTitaniumOptions(
@@ -100,268 +97,6 @@ internal class AmllTitaniumUniforms {
     val aspect: Float get() = width / height
 }
 
-/** hashGrid 的取值：[slot] 0 粗层 rnd、1 粗层 posRand、2 细层 rnd、3 细层 posRand；测试里换成 GPU 读回的值。 */
-internal fun interface AmllTitaniumHash {
-    fun grid(x: Float, y: Float, slot: Int, out: FloatArray)
-}
-
-/** hashGrid（Dave Hoskins 的 hash44），按 float 算。 */
-internal val AMLL_TITANIUM_HASH = AmllTitaniumHash { x, y, _, out ->
-    var p0 = fract(x * 0.1031f)
-    var p1 = fract(y * 0.1030f)
-    var p2 = fract(x * 0.0973f)
-    var p3 = fract(y * 0.1099f)
-    // dot(p, p.wzxy + 33.33)
-    val d = p0 * (p3 + 33.33f) + p1 * (p2 + 33.33f) + p2 * (p0 + 33.33f) + p3 * (p1 + 33.33f)
-    p0 += d
-    p1 += d
-    p2 += d
-    p3 += d
-    // fract((p.xxyz + p.yzzw) * p.zywx)
-    out[0] = fract((p0 + p1) * p2)
-    out[1] = fract((p0 + p2) * p1)
-    out[2] = fract((p1 + p2) * p3)
-    out[3] = fract((p2 + p3) * p0)
-}
-
-private fun fract(x: Float): Float = x - floor(x)
-
-private fun mix(a: Float, b: Float, t: Float): Float = a * (1f - t) + b * t
-
-private fun smoothstep(edge0: Float, edge1: Float, x: Float): Float {
-    val t = ((x - edge0) / (edge1 - edge0)).coerceIn(0f, 1f)
-    return t * t * (3f - 2f * t)
-}
-
-/** GLSL 的 mod：x − y·floor(x / y)。 */
-private fun glslMod(x: Float, y: Float): Float = x - y * floor(x / y)
-
-private fun encodeSrgb(c: Float): Float =
-    if (c <= 0.0031308f) 12.92f * c else 1.055f * Math.pow(max(c, 0f).toDouble(), 1 / 2.4).toFloat() - 0.055f
-
-/**
- * 一层沙粒（sampleSandLayer）：返回遮罩、闪光、亮度×遮罩写进 [out] 的 0..2。
- * [scratch] 至少 8 个：前 4 个放 rnd，后 4 个放 posRand。
- */
-private fun sandLayer(
-    u: AmllTitaniumUniforms,
-    hash: AmllTitaniumHash,
-    slot: Int,
-    px: Float,
-    py: Float,
-    scale: Float,
-    shiftX: Float,
-    shiftY: Float,
-    flowX: Float,
-    flowY: Float,
-    nx: Float,
-    ny: Float,
-    nz: Float,
-    hx: Float,
-    hy: Float,
-    hz: Float,
-    gate: Float,
-    scratch: FloatArray,
-    out: FloatArray,
-) {
-    val wx = px + 0.08f * sin(py * 2.7f + u.seed[0] * 3f)
-    val wy = py + 0.08f * cos(px * 2.3f + u.seed[1] * 2f)
-    val cells = scale * MICRO_CELLS
-    var bx = wx * cells
-    var by = wy * cells
-    val jx = sin(by * 0.11f + u.seed[0]) * 0.6f
-    val jy = cos(bx * 0.09f + u.seed[1]) * 0.6f
-    bx += jx
-    by += jy
-    val gx = bx + shiftX + glslMod(flowX * cells, HASH_PERIOD)
-    val gy = by + shiftY + glslMod(flowY * cells, HASH_PERIOD)
-    val cellX = floor(gx)
-    val cellY = floor(gy)
-    val localX = gx - cellX
-    val localY = gy - cellY
-    hash.grid(glslMod(cellX, HASH_PERIOD), glslMod(cellY, HASH_PERIOD), slot, scratch)
-    val rx = scratch[0]
-    val ry = scratch[1]
-    val brightness = scratch[2]
-    val presentRand = scratch[3]
-    val sparkleRand = fract(brightness * 43.1f + presentRand * 91.7f)
-
-    val threshold = mix(0.73f, 0.37f, gate)
-    val present = smoothstep(threshold, threshold + 0.14f, presentRand)
-    val ox = (rx - 0.5f) * 0.6f
-    val oy = (ry - 0.5f) * 0.6f
-    val radius = (0.3f + 0.3f * brightness) * mix(0.55f, 1f, gate)
-    val dx = localX - 0.5f - ox
-    val dy = localY - 0.5f - oy
-    val distanceToCenter = sqrt(dx * dx + dy * dy) / max(radius, 1e-3f)
-    // smoothstep(1.0, 0.5, d)：AGSL 里写成 1 − smoothstep(0.5, 1.0, d)，这里同一个写法
-    var mask = (1f - smoothstep(0.5f, 1f, distanceToCenter)) * present
-    val pixelsPerCell = u.height / cells
-    mask *= (radius * pixelsPerCell).coerceIn(0.2f, 1f)
-    hash.grid(floor(px * GLINT_CELLS + shiftX * 97f), floor(py * GLINT_CELLS + shiftY * 97f), slot + 1, scratch)
-    var gnx = nx + ((rx - 0.5f) * 0.8f + (scratch[0] - 0.5f) * 1.4f)
-    var gny = ny + ((ry - 0.5f) * 0.8f + (scratch[1] - 0.5f) * 1.4f)
-    var gnz = nz
-    val len = sqrt(gnx * gnx + gny * gny + gnz * gnz)
-    gnx /= len
-    gny /= len
-    gnz /= len
-    val sparkle = if (sparkleRand < SPARKLE_THRESHOLD) 0f else 1f
-    val alignment = gnx * hx + gny * hy + gnz * hz
-    val light = smoothstep(mix(0.74f, 0.42f, sparkle), mix(0.94f, 0.8f, sparkle), alignment)
-    val glintGain = mix(0.9f, 3.2f, sparkle)
-    out[0] = mask
-    out[1] = light * mask * glintGain
-    out[2] = brightness * mask
-}
-
-/**
- * titanium.frag.glsl 的 main：gl_FragCoord = ([fragX], [fragY])（y 从下往上）处的 sRGB 颜色写进 [out] 的 0..2。
- * 线上走的是同一段逻辑翻成的 AGSL（[TITANIUM_AGSL]）；这一份只给金样本测试用，[hash] 可换成 GPU 读回的值。
- */
-internal fun amllTitaniumPixel(u: AmllTitaniumUniforms, fragX: Float, fragY: Float, out: FloatArray, hash: AmllTitaniumHash = AMLL_TITANIUM_HASH) {
-    val uvx = fragX / u.width
-    val uvy = fragY / u.height
-    val px = (uvx - 0.5f) * u.aspect
-    val py = uvy - 0.5f
-    val colorPhase = u.colorTime * 6.28318530718f
-
-    val warpX = sin(py * 1.7f + colorPhase + u.seed[0]) * 0.08f
-    val warpY = cos(px * 1.4f - colorPhase * 2f + u.seed[1]) * 0.08f
-    val blendX = smoothstep(-0.6f, 0.6f, px + warpX)
-    val blendY = smoothstep(-0.6f, 0.6f, py + warpY)
-    val k = u.colors
-    val lab = FloatArray(3) { c -> mix(mix(k[6 + c], k[9 + c], blendX), mix(k[c], k[3 + c], blendX), blendY) }
-    val base = okLabToSrgb(lab[0], lab[1], lab[2])
-
-    val luma = base[0] * 0.2126f + base[1] * 0.7152f + base[2] * 0.0722f
-    for (c in 0 until 3) base[c] += TINT[c] * 0.02f * u.metal[2]
-    val color = FloatArray(3) { c -> mix(base[c], luma * TINT[c], u.metal[3]) }
-
-    var lx = 0.18f + 0.3f * sin(colorPhase)
-    var ly = 0.8f
-    var lz = 0.55f
-    var len = sqrt(lx * lx + ly * ly + lz * lz)
-    lx /= len
-    ly /= len
-    lz /= len
-    var hx = lx
-    var hy = ly
-    var hz = lz + 1f
-    len = sqrt(hx * hx + hy * hy + hz * hz)
-    hx /= len
-    hy /= len
-    hz /= len
-
-    val sx = u.seed[0]
-    val sy = u.seed[1]
-    val sz = u.seed[2]
-    val cm = u.crestMotion
-    val f1 = py - (0.45f * sin(px * 1.6f + sx + cm[0]) + 0.10f * sin(px * 3.4f + sy + cm[1])) - cm[2]
-    val slope1 = -0.45f * 1.6f * cos(px * 1.6f + sx + cm[0]) - 0.10f * 3.4f * cos(px * 3.4f + sy + cm[1])
-    val crest = f1
-    val crestProximity = exp(-crest * crest * 6f)
-
-    val ridgeHeight = 0.55f + 0.15f * sin(px * 1.1f + sz * 4f)
-    val ridgeSlope = -ridgeHeight * crest / sqrt(crest * crest + RIDGE_WIDTH * RIDGE_WIDTH)
-    val duneX = px * 1.8f + sx * 3f
-    val duneY = py * 2.4f + px * 0.6f + sy * 5f
-    val dhdx = ridgeSlope * (-slope1) + 0.10f * 1.8f * cos(duneX) + 0.10f * 0.6f * cos(duneY)
-    val dhdy = ridgeSlope + 0.10f * 2.4f * cos(duneY)
-    var nx = -dhdx
-    var ny = -dhdy
-    var nz = 1f
-    len = sqrt(nx * nx + ny * ny + nz * nz)
-    nx /= len
-    ny /= len
-    nz /= len
-
-    val diffuse = max(nx * lx + ny * ly + nz * lz, 0f)
-    for (c in 0 until 3) color[c] *= 0.16f + 0.95f * diffuse
-    val shade = mix(1f, mix(0.48f, 1f, crestProximity), diffuse)
-    for (c in 0 until 3) color[c] *= shade
-    for (c in 0 until 3) color[c] += TINT[c] * (diffuse * 0.05f + (1f - diffuse) * 0.015f) * u.metal[2]
-    val lightLevel = (diffuse * mix(0.35f, 1f, crestProximity)).coerceIn(0f, 1f)
-    var grainGate = 0.1f + 0.9f * lightLevel * lightLevel
-    grainGate *= mix(0.7f, 1f, smoothstep(0.06f, 0.45f, luma))
-
-    val centerSlope = -0.45f * 1.6f * cos(sx) - 0.10f * 3.4f * cos(sy)
-    var tx = 1f
-    var ty = -centerSlope
-    len = sqrt(tx * tx + ty * ty)
-    tx /= len
-    ty /= len
-    val directionSign = (if (f1 < 0f) 0f else 1f) * 2f - 1f
-    val flow = u.flowTime * u.flowSpeed
-    val flowX = tx * directionSign * flow
-    val flowY = ty * directionSign * flow
-    val gpx = px + u.grainOffset[0]
-    val gpy = py + u.grainOffset[1]
-
-    val scratch = FloatArray(4)
-    val coarse = FloatArray(3)
-    val fine = FloatArray(3)
-    sandLayer(u, hash, 0, gpx, gpy, 0.9f, 0f, 0f, flowX, flowY, nx, ny, nz, hx, hy, hz, grainGate, scratch, coarse)
-    sandLayer(u, hash, 2, gpx, gpy, 2.9f, 0.37f, 0.61f, flowX * FINE_SPEED, flowY * FINE_SPEED, nx, ny, nz, hx, hy, hz, grainGate, scratch, fine)
-    val sandMask = max(coarse[0], fine[0])
-    val glint = max(coarse[1], fine[1])
-    val grainBrightness = (coarse[2] + fine[2]) / max(coarse[0] + fine[0], 1e-3f)
-
-    var grainGain = mix(0.34f, 1f, smoothstep(0f, 0.6f, diffuse)) * mix(0.32f, 1f, crestProximity)
-    grainGain *= mix(1f, 0.7f, u.lyricScrim)
-    val brightFaceGain = mix(1f, BRIGHT_FACE_PARTICLE_GAIN, smoothstep(BRIGHT_FACE_RAMP_START, BRIGHT_FACE_RAMP_END, diffuse))
-
-    for (c in 0 until 3) {
-        color[c] += HIGHLIGHT[c] * sandMask * (0.015f + 0.04f * grainBrightness) * u.metal[0] * grainGain * brightFaceGain
-    }
-    for (c in 0 until 3) {
-        color[c] += HIGHLIGHT[c] * glint * (0.65f + 0.35f * grainBrightness) * (0.35f + 0.65f * diffuse) * u.metal[1] * grainGain * brightFaceGain
-    }
-    val grainTone = 1f + (grainBrightness - 0.5f) * 0.04f * u.metal[0]
-    val scrim = mix(1f, 0.86f, u.lyricScrim)
-    val pump = 1f - 0.08f * u.lowFreq
-    for (c in 0 until 3) {
-        var v = color[c] * grainTone
-        v *= scrim
-        v *= pump
-        v /= 1f + max(v, 0f) * (0.28f + 0.35f * u.lyricScrim)
-        color[c] = v
-    }
-    if (u.dithering) {
-        val dither = interleavedGradientNoise(fragX, fragY) - 0.5f
-        for (c in 0 until 3) color[c] += dither / 255f
-    }
-    for (c in 0 until 3) out[c] = color[c].coerceIn(0f, 1f)
-}
-
-private fun interleavedGradientNoise(x: Float, y: Float): Float = fract(52.9829189f * fract(x * 0.06711056f + y * 0.00583715f))
-
-private fun okLabToSrgb(lab: Float, a: Float, b: Float): FloatArray {
-    val lRoot = lab + 0.3963377774f * a + 0.2158037573f * b
-    val mRoot = lab - 0.1055613458f * a - 0.0638541728f * b
-    val sRoot = lab - 0.0894841775f * a - 1.2914855480f * b
-    val l = lRoot * lRoot * lRoot
-    val m = mRoot * mRoot * mRoot
-    val s = sRoot * sRoot * sRoot
-    return floatArrayOf(
-        encodeSrgb(4.0767416621f * l - 3.3077115913f * m + 0.2309699292f * s),
-        encodeSrgb(-1.2684380046f * l + 2.6097574011f * m - 0.3413193965f * s),
-        encodeSrgb(-0.0041960863f * l - 0.7034186147f * m + 1.7076147010f * s),
-    )
-}
-
-private val TINT = floatArrayOf(1.02f, 1f, 0.97f)
-private val HIGHLIGHT = floatArrayOf(1f, 0.99f, 0.96f)
-private const val MICRO_CELLS = 256f
-private const val HASH_PERIOD = 256f
-private const val GLINT_CELLS = 140f
-private const val SPARKLE_THRESHOLD = 0.95f
-private const val BRIGHT_FACE_PARTICLE_GAIN = 0.6f
-private const val BRIGHT_FACE_RAMP_START = 0.3f
-private const val BRIGHT_FACE_RAMP_END = 0.6f
-private const val RIDGE_WIDTH = 0.018f
-private const val FINE_SPEED = 1.35f
-
 /** react-full 给背景的 fps（60）。 */
 private const val FRAME_INTERVAL_NS = 1_000_000_000L / 60
 
@@ -393,7 +128,7 @@ internal val AMLL_TITANIUM_DEFAULT_OKLAB = FloatArray(12).also { out ->
 
 /**
  * TitaniumRenderer 的状态：配色过渡、锋线迁移、低频平滑、两条时间轴。[advance] 每帧推进（对应 onTick + onRedraw），
- * [uniforms] 给出这一帧的着色器输入。不碰画布，单元测试可以直接驱动。
+ * [uniforms] 给出这一帧的着色器输入。不碰画布，可直接驱动。
  */
 internal class AmllTitaniumRenderer(random: () -> Double = { Math.random() }) {
     var options = AmllTitaniumOptions()
@@ -697,7 +432,7 @@ internal fun AmllTitaniumBackground(ctx: LyricStageContext, modifier: Modifier =
 }
 
 /**
- * titanium.frag.glsl 翻成的 AGSL，逐行对着上面的 [amllTitaniumPixel]：fragCoord 是 y 向下的局部坐标，先翻成 gl_FragCoord；
+ * titanium.frag.glsl 翻成的 AGSL：fragCoord 是 y 向下的局部坐标，先翻成 gl_FragCoord；
  * u_colors[4] 拆成 uColor0..3，u_enableDithering 换成 uDithering（> 0.5 为开）；smoothstep(1.0, 0.5, d) 写成 1.0 − smoothstep(0.5, 1.0, d)。
  */
 internal const val TITANIUM_AGSL = """
