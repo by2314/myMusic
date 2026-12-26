@@ -21,10 +21,12 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import com.github.mytv.music.MyMusicApp
+import com.github.mytv.music.R
 import com.github.mytv.music.data.FloatingLyricsAlignment
 import com.github.mytv.music.data.FloatingLyricsStyle
 import com.github.mytv.music.ui.player.LyricFontRuntime
@@ -77,6 +79,9 @@ class FloatingLyricsService : Service() {
     /** 设置里选的颜色和字号；改完立刻套到已经显示出来的文字上。 */
     private var style: FloatingLyricsStyle = FloatingLyricsStyle()
     private var locked = false
+    /** 锁定后悬浮条触摸穿透，靠这个独立的小锁窗口接收解锁点按。 */
+    private var unlockChip: View? = null
+    private var unlockChipParams: WindowManager.LayoutParams? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -164,21 +169,112 @@ class FloatingLyricsService : Service() {
         params.alpha = floatingLyricsWindowAlpha(target, opacity)
     }
 
-    private fun updateWindowLock(target: Boolean) {
+    internal fun updateWindowLock(target: Boolean) {
         val bar = root ?: run { locked = target; return }
         if (target) hideControls()
         applyWindowLock(target)
         if (runCatching { windowManager.updateViewLayout(bar, params) }.isSuccess) {
             locked = target
             _overlayLocked.value = target
+            // 锁上后悬浮条不再接收触摸，挂出小锁让用户能就地解锁；解锁时收回。
+            if (target) showUnlockChip() else hideUnlockChip()
         } else {
             // 更新失败时拆掉旧窗口，避免它继续挡住下层应用。
+            hideUnlockChip()
             runCatching { windowManager.removeViewImmediate(bar) }
             root = null
             _overlayAttached.value = false
             _overlayLocked.value = false
             stopSelf()
         }
+    }
+
+    private fun lockFromOverlay() {
+        hideControls()
+        val app = application as? MyMusicApp
+        if (app == null) {
+            stopSelf()
+            return
+        }
+        app.appScope.launch {
+            app.musicViewModel.setFloatingLyricsLocked(true)
+        }
+        Toast.makeText(this, "桌面歌词已锁定，点小锁解锁", Toast.LENGTH_SHORT).show()
+    }
+
+    /** 锁定后悬浮条已经触摸穿透，用一个小锁窗口接收解锁点按。 */
+    private fun showUnlockChip() {
+        if (unlockChip != null || root == null) return
+        val density = resources.displayMetrics.density
+        val size = (32 * density).toInt()
+        val padding = (7 * density).toInt()
+        val chip = ImageView(this).apply {
+            setImageResource(R.drawable.ic_w_lock)
+            setColorFilter(Color.WHITE)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setPadding(padding, padding, padding, padding)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(0x99000000.toInt())
+            }
+            alpha = 0.85f
+            contentDescription = "解锁桌面歌词"
+            setOnClickListener { unlockFromOverlay() }
+        }
+        val lp = WindowManager.LayoutParams(
+            size,
+            size,
+            if (Build.VERSION.SDK_INT >= 26) {
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+            } else {
+                @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE
+            },
+            floatingLyricsUnlockChipFlags(),
+            PixelFormat.TRANSLUCENT,
+        ).apply { gravity = Gravity.TOP or Gravity.START }
+        if (runCatching { windowManager.addView(chip, lp) }.isSuccess) {
+            unlockChip = chip
+            unlockChipParams = lp
+            updateUnlockChipPosition()
+        }
+    }
+
+    private fun hideUnlockChip() {
+        val chip = unlockChip ?: return
+        unlockChip = null
+        unlockChipParams = null
+        runCatching { windowManager.removeViewImmediate(chip) }
+    }
+
+    /** 小锁贴在悬浮条左上角的上方；位置跟着悬浮条走，转屏和调宽后重新摆。 */
+    private fun updateUnlockChipPosition() {
+        val chip = unlockChip ?: return
+        val lp = unlockChipParams ?: return
+        val metrics = resources.displayMetrics
+        val size = (32 * metrics.density).toInt()
+        val position = floatingLyricsUnlockChipPosition(
+            params.x,
+            params.y,
+            size,
+            metrics.widthPixels,
+            metrics.heightPixels,
+        )
+        if (lp.x == position.x && lp.y == position.y) return
+        lp.x = position.x
+        lp.y = position.y
+        runCatching { windowManager.updateViewLayout(chip, lp) }
+    }
+
+    private fun unlockFromOverlay() {
+        val app = application as? MyMusicApp
+        if (app == null) {
+            stopSelf()
+            return
+        }
+        app.appScope.launch {
+            app.musicViewModel.setFloatingLyricsLocked(false)
+        }
+        Toast.makeText(this, "桌面歌词已解锁，可拖动或点按", Toast.LENGTH_SHORT).show()
     }
 
     private fun applyStyle(restorePosition: Boolean = false) {
@@ -224,7 +320,7 @@ class FloatingLyricsService : Service() {
     private fun overlayWidth(screenWidth: Int): Int = floatingLyricsWidth(
         screenWidth,
         style.widthPercent,
-        (resources.displayMetrics.density * 110).toInt(), // 三个 34dp 按钮和两侧内边距。
+        (resources.displayMetrics.density * 144).toInt(), // 四个 34dp 按钮和两侧内边距。
     )
 
     private fun updateWindowWidth(restorePosition: Boolean) {
@@ -286,6 +382,8 @@ class FloatingLyricsService : Service() {
         }
         val play = button(android.R.drawable.ic_media_play, "播放或暂停") { transport("play") }
         val next = button(android.R.drawable.ic_media_next, "下一首") { transport("next") }
+        val lock = button(R.drawable.ic_w_lock, "锁定桌面歌词", ::lockFromOverlay)
+        lock.alpha = CONTROL_ALPHA
         val close = button(android.R.drawable.ic_menu_close_clear_cancel, "关闭悬浮歌词", ::closeFromOverlay)
         close.alpha = CONTROL_ALPHA
         val controls = LinearLayout(this).apply {
@@ -294,6 +392,7 @@ class FloatingLyricsService : Service() {
             visibility = View.GONE
             addView(play, LinearLayout.LayoutParams(dp(34), dp(34)))
             addView(next, LinearLayout.LayoutParams(dp(34), dp(34)))
+            addView(lock, LinearLayout.LayoutParams(dp(34), dp(34)))
             addView(close, LinearLayout.LayoutParams(dp(34), dp(34)))
         }
         bar.addView(controls, LinearLayout.LayoutParams(
@@ -363,6 +462,7 @@ class FloatingLyricsService : Service() {
                 }
             }
             bar.post { if (root === bar) clampIntoScreen(save = false) }
+            if (locked) showUnlockChip()
             true
         }.getOrElse {
             root = null
@@ -389,9 +489,13 @@ class FloatingLyricsService : Service() {
 
     private fun updateOverlayDescription() {
         val content = shown ?: return
-        val interaction = if (controlsVisible) "点按歌词打开应用" else "点按显示播放控制"
+        val interaction = when {
+            locked -> "已锁定，点小锁解锁"
+            controlsVisible -> "点按歌词打开应用"
+            else -> "点按显示播放控制，拖动调整位置"
+        }
         root?.contentDescription = (listOf(content.primary) + content.sublines).joinToString("，") +
-            "。$interaction，拖动调整位置"
+            "。$interaction"
     }
 
     private fun attachDragging(bar: View) {
@@ -442,6 +546,7 @@ class FloatingLyricsService : Service() {
         params.x = position.x
         params.y = position.y
         runCatching { windowManager.updateViewLayout(bar, params) }
+        updateUnlockChipPosition()
         if (save) savePosition()
     }
 
@@ -554,6 +659,7 @@ class FloatingLyricsService : Service() {
 
     override fun onDestroy() {
         resetLineAnimation()
+        hideUnlockChip()
         // 同步移除后再确认关闭，避免 removeView 的延迟消息让卡片先于实际窗口报成功。
         root?.let { runCatching { windowManager.removeViewImmediate(it) } }
         _overlayAttached.value = root?.isAttachedToWindow == true && hasPermission(this)

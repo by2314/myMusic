@@ -43,11 +43,22 @@ class LyricsTestApplicationShadow : org.robolectric.shadows.ShadowApplication() 
     }
 }
 
+/**
+ * Robolectric 的 WindowManagerImpl 没有真实 ViewRootImpl，updateViewLayout 会抛「View not attached」，
+ * 真机上不会；测试里让它变成空操作，挂窗列表仍由 addView / removeView 维护。
+ */
+@Implements(className = "android.view.WindowManagerImpl")
+class UpdateableWindowManagerShadow : org.robolectric.shadows.ShadowWindowManagerImpl() {
+    @Implementation
+    fun updateViewLayout(view: android.view.View, params: android.view.ViewGroup.LayoutParams) {
+    }
+}
+
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(
     sdk = [34], manifest = Config.NONE, application = MyMusicApp::class,
-    shadows = [LyricsTestApplicationShadow::class],
+    shadows = [LyricsTestApplicationShadow::class, UpdateableWindowManagerShadow::class],
 )
 class FloatingLyricsServiceTest {
     private lateinit var app: MyMusicApp
@@ -85,6 +96,23 @@ class FloatingLyricsServiceTest {
         destroyService()
         assertFalse(FloatingLyricsService.overlayAttached.value)
         assertTrue(windows.none { it.isAttachedToWindow })
+    }
+
+    @Test
+    fun lockingAttachesUnlockChipAndUnlockingDetachesIt() {
+        val windowManager = app.getSystemService(android.view.WindowManager::class.java)
+        val shadow = shadowOf(windowManager) as org.robolectric.shadows.ShadowWindowManagerImpl
+        fun hasChip() = shadow.views.any { it.contentDescription == "解锁桌面歌词" }
+        assertFalse(hasChip())
+        // 真机上锁定由设置流回调到主线程；Robolectric 不允许在非主线程 addView，这里直接在主线程序触发。
+        service.get().updateWindowLock(true)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue("锁定后挂出解锁小锁", hasChip())
+        assertTrue(FloatingLyricsService.overlayLocked.value)
+        service.get().updateWindowLock(false)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertFalse("解锁后收回小锁", hasChip())
+        assertFalse(FloatingLyricsService.overlayLocked.value)
     }
 
     @Test

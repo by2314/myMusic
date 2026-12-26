@@ -30,6 +30,26 @@ class FloatingLyricsRulesTest {
         assertEquals(1f, floatingLyricsWindowAlpha(locked = true, maximumObscuringOpacity = null))
     }
 
+    @Test
+    fun unlockChipIsTouchableWithoutTakingFocus() {
+        val flags = floatingLyricsUnlockChipFlags()
+        assertTrue(flags and LayoutParams.FLAG_NOT_FOCUSABLE != 0)
+        assertEquals(0, flags and LayoutParams.FLAG_NOT_TOUCHABLE)
+    }
+
+    @Test
+    fun unlockChipSitsAboveTheBarAndFallsBackInsideWhenThereIsNoRoom() {
+        // 悬浮条上方有空间：小锁贴在左上角上方。
+        val above = floatingLyricsUnlockChipPosition(barX = 100, barY = 200, chipSize = 80, screenWidth = 1_080, screenHeight = 2_400)
+        assertEquals(FloatingLyricsPosition(100, 120), above)
+        // 悬浮条贴着屏幕顶部：小锁叠在条内左上角，不跑出屏幕。
+        val top = floatingLyricsUnlockChipPosition(barX = 100, barY = 20, chipSize = 80, screenWidth = 1_080, screenHeight = 2_400)
+        assertEquals(FloatingLyricsPosition(100, 0), top)
+        // 悬浮条靠右：小锁也不超出屏幕右边。
+        val right = floatingLyricsUnlockChipPosition(barX = 1_060, barY = 200, chipSize = 80, screenWidth = 1_080, screenHeight = 2_400)
+        assertEquals(FloatingLyricsPosition(1_000, 120), right)
+    }
+
     private fun snapshot(
         lyrics: String = "",
         lyricsReady: Boolean = true,

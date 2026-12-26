@@ -467,7 +467,7 @@ internal fun LyricsSettingsScreen(
                     onCheckedChange = actions::setFloatingLyricsLocked,
                     index = 1,
                     count = 2,
-                    summary = "锁定后不能拖动或点按，触摸会穿透到下方应用；可从播放页更多菜单或系统媒体卡片解锁。",
+                    summary = "锁定后不能拖动或点按，触摸会穿透到下方应用；点歌词旁的小锁，或从播放页更多菜单、系统媒体卡片解锁。",
                     enabled = state.floatingLyricsEnabled && overlayGranted,
                 )
             }
